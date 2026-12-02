@@ -4,6 +4,7 @@ import android.content.Context;
 import android.hardware.display.DisplayManager;
 import android.util.DisplayMetrics;
 import android.view.Display;
+import android.view.Surface;
 
 /** 一次录制的参数快照。 */
 public final class RecConfig {
@@ -42,6 +43,16 @@ public final class RecConfig {
             DisplayMetrics dm2 = new DisplayMetrics();
             d.getRealMetrics(dm2);
             dpi = dm2.densityDpi > 0 ? dm2.densityDpi : 420;
+        }
+
+        // 跟随开始录制时的屏幕方向：横屏游戏/视频直接按横屏出片
+        if (d != null) {
+            int rotation = d.getRotation();
+            if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
+                int t = sw;
+                sw = sh;
+                sh = t;
+            }
         }
 
         int maxShort = Prefs.resShortSide(ctx);

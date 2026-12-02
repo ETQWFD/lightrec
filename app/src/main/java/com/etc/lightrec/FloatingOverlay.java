@@ -143,6 +143,19 @@ public class FloatingOverlay implements RecState.Listener {
             return;
         }
 
+        root.post(() -> {
+            if (root == null || params == null) return;
+            int w = root.getWidth();
+            if (w > 0 && params.x > screenW - w - dp(4)) {
+                params.x = screenW - w - dp(4);
+                params.y = Math.max(0, params.y);
+                try {
+                    wm.updateViewLayout(root, params);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+
         RecState.addListener(this);
         handler.post(ticker);
         syncState();
