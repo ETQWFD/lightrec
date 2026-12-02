@@ -344,7 +344,8 @@ public class RecordService extends Service {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
-                if (hasMicPermission()) {
+                // 麦克风前台类型从 Android 11(30) 才有，低版本传入未知位会被系统拒绝
+                if (hasMicPermission() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
                 }
                 startForeground(NOTIF_ID, notification, type);
