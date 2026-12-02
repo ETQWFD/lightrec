@@ -114,10 +114,6 @@ public class RecorderEngine {
         muxer = new MediaMuxer(fd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
         prepareVideo();
         audioReady = prepareAudio();
-        if (audioReady) {
-            startPlaybackCapture();
-        }
-        startMicIfNeeded();
 
         projection.registerCallback(new MediaProjection.Callback() {
             @Override
@@ -135,6 +131,11 @@ public class RecorderEngine {
         if (display == null) {
             throw new IllegalStateException("无法创建虚拟屏幕");
         }
+
+        if (audioReady) {
+            startPlaybackCapture();
+        }
+        startMicIfNeeded();
 
         startVideoDrain();
         if (audioReady) {
@@ -332,7 +333,9 @@ public class RecorderEngine {
                             if (buf != null) {
                                 buf.position(info.offset);
                                 buf.limit(info.offset + info.size);
-                                muxer.writeSampleData(videoTrack, buf, info);
+                                synchronized (muxLock) {
+                                    muxer.writeSampleData(videoTrack, buf, info);
+                                }
                             }
                         } catch (Throwable t) {
                             Log.w(TAG, "video write failed", t);
@@ -377,7 +380,9 @@ public class RecorderEngine {
                         if (buf != null) {
                             buf.position(info.offset);
                             buf.limit(info.offset + info.size);
-                            muxer.writeSampleData(audioTrack, buf, info);
+                            synchronized (muxLock) {
+                                muxer.writeSampleData(audioTrack, buf, info);
+                            }
                         }
                     } catch (Throwable t) {
                         Log.w(TAG, "audio write failed", t);
@@ -574,6 +579,13 @@ public class RecorderEngine {
         if (mixThread != null) {
             joinQuietly(mixThread, 500);
             mixThread = null;
+        }
+        if (paused && display != null && surfaceDetached) {
+            try {
+                display.setSurface(inputSurface);
+                surfaceDetached = false;
+            } catch (Throwable ignored) {
+            }
         }
         if (videoCodec != null) {
             try {
