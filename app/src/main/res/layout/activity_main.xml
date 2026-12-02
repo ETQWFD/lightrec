@@ -459,11 +459,12 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/tv_about"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:lineSpacingExtra="5dp"
-                android:text="应用：轻录 LightRec\n作者：etc\n版本：1.0.0\n实现：纯系统 API，无第三方依赖"
+                android:text="应用：轻录 LightRec\n作者：etc\n实现：纯系统 API，无第三方依赖"
                 android:textColor="#B9BDC4"
                 android:textSize="13sp" />
 

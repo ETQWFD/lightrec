@@ -11,6 +11,7 @@ import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.media.MediaRecorder;
@@ -90,10 +91,19 @@ public class RecorderEngine {
 
     private long framesQueued;
     private long lastVideoPts = -1;
+    private long accumPts = 0;
+    private long cumRaw = 0;
+    private long cumWall = 0;
+    private volatile boolean videoReanchor = true;
+    private long prevRawPts = -1;
+    private long prevWallUs = 0;
+    private double videoScale = 0;
+    private int scaleSamples = 0;
     private long lastAudioPts = -1;
     private volatile boolean videoEos;
     private volatile boolean audioEos;
     private volatile boolean wroteSample;
+    private volatile int maxPeak;
 
     public RecorderEngine(Context ctx, RecConfig cfg, Callback cb) {
         this.appCtx = ctx.getApplicationContext();
@@ -144,18 +154,94 @@ public class RecorderEngine {
         }
     }
 
+    /** 逐级降级：分辨率/帧率过高导致硬件编码器不支持时自动回退，避免直接录不了。 */
     private void prepareVideo() throws Exception {
-        MediaFormat f = MediaFormat.createVideoFormat(MIME_VIDEO, cfg.width, cfg.height);
+        int w = cfg.width;
+        int h = cfg.height;
+        int[][] candidates = {
+                {w, h, cfg.fps},
+                {w, h, 30},
+                {align(w / 2), align(h / 2), cfg.fps},
+                {align(w / 2), align(h / 2), 30},
+                {align(w / 2), align(h / 2), 24}
+        };
+        Throwable last = null;
+        for (int[] c : candidates) {
+            try {
+                prepareVideo(c[0], c[1], c[2]);
+                cfg.width = c[0];
+                cfg.height = c[1];
+                cfg.fps = c[2];
+                return;
+            } catch (Throwable t) {
+                last = t;
+                Log.w(TAG, "encoder " + c[0] + "x" + c[1] + "@" + c[2] + " failed", t);
+                releaseQuietly(videoCodec);
+                videoCodec = null;
+                if (inputSurface != null) {
+                    try {
+                        inputSurface.release();
+                    } catch (Throwable ignored) {
+                    }
+                    inputSurface = null;
+                }
+            }
+        }
+        throw new IllegalStateException("无法初始化视频编码器", last);
+    }
+
+    private void prepareVideo(int width, int height, int fps) throws Exception {
+        MediaFormat f = MediaFormat.createVideoFormat(MIME_VIDEO, width, height);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         f.setInteger(MediaFormat.KEY_BIT_RATE, cfg.videoBitrate);
-        f.setInteger(MediaFormat.KEY_FRAME_RATE, cfg.fps);
+        f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         f.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
 
-        videoCodec = MediaCodec.createEncoderByType(MIME_VIDEO);
+        videoCodec = createVideoEncoder();
         videoCodec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         inputSurface = videoCodec.createInputSurface();
         videoCodec.start();
+    }
+
+    /** 优先选硬件编码器；低端机若落到软编会严重掉帧。 */
+    private MediaCodec createVideoEncoder() throws java.io.IOException {
+        String chosen = null;
+        try {
+            MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
+            for (MediaCodecInfo info : list.getCodecInfos()) {
+                if (info == null || !info.isEncoder()) continue;
+                boolean hw = true;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    hw = info.isHardwareAccelerated();
+                } else {
+                    String n = info.getName().toLowerCase();
+                    hw = !(n.startsWith("omx.google") || n.startsWith("c2.android"));
+                }
+                if (!hw) continue;
+                for (String type : info.getSupportedTypes()) {
+                    if (type.equalsIgnoreCase(MIME_VIDEO)) {
+                        chosen = info.getName();
+                        break;
+                    }
+                }
+                if (chosen != null) break;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (chosen != null) {
+                Log.i(TAG, "video encoder: " + chosen);
+                return MediaCodec.createByCodecName(chosen);
+            }
+        } catch (Throwable ignored) {
+        }
+        return MediaCodec.createEncoderByType(MIME_VIDEO);
+    }
+
+    private static int align(int v) {
+        int a = (v / 16) * 16;
+        return a < 16 ? 16 : a;
     }
 
     private boolean prepareAudio() {
@@ -242,27 +328,50 @@ public class RecorderEngine {
 
     @SuppressLint("MissingPermission")
     private void startMicIfNeeded() {
-        if (!micEnabled) return;
+        if (!micEnabled || micRecord != null) return;
+        AudioRecord r = buildMic(MediaRecorder.AudioSource.MIC);
+        if (r == null) {
+            r = buildMic(MediaRecorder.AudioSource.VOICE_RECOGNITION);
+        }
+        if (r == null) {
+            Log.w(TAG, "mic unavailable");
+            if (callback != null) callback.onError("麦克风不可用，本次只录内部声音");
+            return;
+        }
         try {
-            int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT);
-            if (minBuf <= 0) minBuf = 8192;
-            AudioRecord r = new AudioRecord(MediaRecorder.AudioSource.MIC, SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                    Math.max(minBuf * 2, 8192));
-            if (r.getState() != AudioRecord.STATE_INITIALIZED) {
-                r.release();
-                return;
-            }
             micRecord = r;
-            micBuffer = new RingBuffer(SAMPLE_RATE * 2);
+            if (micBuffer == null) micBuffer = new RingBuffer(SAMPLE_RATE * 2);
             r.startRecording();
             final AudioRecord rec = r;
             micThread = new Thread(() -> pump(rec, micBuffer, false), "lr-mic");
             micThread.setPriority(Thread.MAX_PRIORITY);
             micThread.start();
         } catch (Throwable t) {
-            Log.w(TAG, "mic failed", t);
+            Log.w(TAG, "mic start failed", t);
+            micRecord = null;
+            try {
+                r.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private AudioRecord buildMic(int source) {
+        try {
+            int minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT);
+            if (minBuf <= 0) minBuf = 8192;
+            AudioRecord r = new AudioRecord(source, SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT,
+                    Math.max(minBuf * 2, 8192));
+            if (r.getState() != AudioRecord.STATE_INITIALIZED) {
+                r.release();
+                return null;
+            }
+            return r;
+        } catch (Throwable t) {
+            return null;
         }
     }
 
@@ -322,11 +431,11 @@ public class RecorderEngine {
                 if (info.size > 0) {
                     tryStartMuxer(true);
                     if (muxStarted && videoTrack >= 0) {
-                        long pts = info.presentationTimeUs - startUs - pausedUs;
-                        if (pts < 0) pts = 0;
-                        if (pts <= lastVideoPts) pts = lastVideoPts + 1;
+                        // 部分机型（如本机 Android 10）MediaCodec 输出的时间戳比真实时间小 1000 倍，
+                        // 直接写进 MP4 会导致整段视频被压成 0.4 秒。这里用“真实到达时间/编码器时间”
+                        // 的比值做自适应校正，正常机型比值≈1，不受影响。
+                        long pts = nextVideoPts(info.presentationTimeUs, clockUs());
                         info.presentationTimeUs = pts;
-                        lastVideoPts = pts;
                         wroteSample = true;
                         try {
                             ByteBuffer buf = videoCodec.getOutputBuffer(index);
@@ -352,6 +461,49 @@ public class RecorderEngine {
                 }
             }
         }
+    }
+
+    // ---- 视频时间轴校正 -------------------------------------------------
+
+    /**
+     * 部分机型（例如本机 Android 10）MediaCodec 输出的 presentationTimeUs 比真实时间小 1000 倍，
+     * 直接写进 MP4 会把整段视频压成零点几秒。这里用「真实经过时间 / 编码器时间」的比值做自适应校正：
+     * 正常机型比值≈1，结果与原行为一致；异常机型自动还原成真实时间轴。
+     */
+    private long nextVideoPts(long rawPts, long wallUs) {
+        if (videoReanchor || prevRawPts < 0) {
+            prevRawPts = rawPts;
+            prevWallUs = wallUs;
+            videoReanchor = false;
+            return accumPts;
+        }
+        long dRaw = rawPts - prevRawPts;
+        long dWall = wallUs - prevWallUs;
+        prevRawPts = rawPts;
+        prevWallUs = wallUs;
+
+        if (dRaw <= 0 || dWall < 0) {
+            accumPts += Math.max(1000, dWall);
+            return accumPts;
+        }
+
+        cumRaw += dRaw;
+        cumWall += dWall;
+
+        // 至少攒够 0.7 秒真实时间再估比例，避开编码器启动瞬间的突发帧
+        if (cumWall > 700_000L && cumRaw > 0) {
+            double inst = (double) cumWall / (double) cumRaw;
+            if (inst > 0.0002 && inst < 200000) {
+                videoScale = videoScale <= 0 ? inst : videoScale * 0.85 + inst * 0.15;
+            }
+        }
+
+        long delta = videoScale > 0 ? Math.round(dRaw * videoScale)
+                : Math.max(1000, dWall);
+        if (delta <= 0) delta = 1000;
+        if (delta > 2_000_000L) delta = 2_000_000L;
+        accumPts += delta;
+        return accumPts;
     }
 
     private void drainAudio() {
@@ -437,6 +589,15 @@ public class RecorderEngine {
                     mixed[i * 2 + 1] = (short) v;
                 }
             }
+            int peak = 0;
+            for (int i = 0; i < mixed.length; i++) {
+                int v = mixed[i];
+                if (v < 0) v = -v;
+                if (v > peak) peak = v;
+            }
+            if (peak > maxPeak) maxPeak = peak;
+            RecState.audioPeak = Math.min(100, peak * 100 / 32768);
+
             long pts = framesQueued * 1_000_000L / SAMPLE_RATE;
             if (!queueAudio(mixed, pts)) {
                 // 编码器暂时没有空 buffer，丢掉这一帧但保留时间轴
@@ -490,6 +651,7 @@ public class RecorderEngine {
     public void pause() {
         if (!running || paused) return;
         paused = true;
+        videoReanchor = true;
         pauseStartUs = SystemClock.elapsedRealtimeNanos() / 1000L;
         try {
             if (display != null) {
@@ -509,6 +671,7 @@ public class RecorderEngine {
             pauseStartUs = 0;
         }
         paused = false;
+        videoReanchor = true;
         try {
             if (display != null && surfaceDetached) {
                 display.setSurface(inputSurface);
@@ -570,6 +733,11 @@ public class RecorderEngine {
 
     public boolean hasData() {
         return muxStarted && wroteSample;
+    }
+
+    /** 整段录制里最大的音频峰值（0..32767），用于判断到底有没有录到声音。 */
+    public int maxAudioPeak() {
+        return maxPeak;
     }
 
     public void stop() {

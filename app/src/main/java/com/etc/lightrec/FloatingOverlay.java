@@ -38,6 +38,12 @@ public class FloatingOverlay implements RecState.Listener {
         public void run() {
             if (root == null) return;
             timeView.setText(RecState.elapsedText());
+            View dot = root.findViewById(R.id.iv_dot);
+            if (dot != null) {
+                // 红点随音量轻微呼吸，一眼能看出到底有没有在收音
+                float a = 0.35f + Math.min(0.65f, RecState.audioPeak / 120f);
+                dot.setAlpha(RecState.paused ? 0.2f : a);
+            }
             handler.postDelayed(this, 500);
         }
     };

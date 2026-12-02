@@ -18,6 +18,8 @@ public final class RecState {
     public static volatile boolean micOn = true;
     public static volatile String lastSavedPath = null;
     public static volatile String lastError = null;
+    /** 实时音频峰值 0..100，用于界面提示是否真的在收音 */
+    public static volatile int audioPeak = 0;
 
     private static long startElapsedMs = 0;
     private static long pausedTotalMs = 0;
@@ -34,6 +36,7 @@ public final class RecState {
         pausedTotalMs = 0;
         pauseStartMs = 0;
         lastError = null;
+        audioPeak = 0;
         notifyChanged();
     }
 
@@ -43,6 +46,7 @@ public final class RecState {
         startElapsedMs = 0;
         pausedTotalMs = 0;
         pauseStartMs = 0;
+        audioPeak = 0;
         notifyChanged();
     }
 

@@ -12,6 +12,8 @@ import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.AdapterView;
@@ -49,6 +51,14 @@ public class MainActivity extends Activity {
     private TextView tvUpdateState;
 
     private boolean binding = true;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable ticker = new Runnable() {
+        @Override
+        public void run() {
+            syncRecordButton();
+            if (RecState.running) ui.postDelayed(this, 1000);
+        }
+    };
 
     private final RecState.Listener stateListener = () -> runOnUiThread(this::syncRecordButton);
 
@@ -75,6 +85,11 @@ public class MainActivity extends Activity {
         swAuto = findViewById(R.id.sw_auto);
         tvUpdateState = findViewById(R.id.tv_update_state);
 
+        TextView about = findViewById(R.id.tv_about);
+        if (about != null) {
+            about.setText("应用：轻录 LightRec\n作者：" + AppInfo.AUTHOR + "\n版本：" + AppInfo.VERSION_NAME
+                    + "\n实现：纯系统 API，无第三方依赖");
+        }
         TextView version = findViewById(R.id.tv_version);
         version.setText("v" + AppInfo.VERSION_NAME + " · 极轻量录屏 · 作者 " + AppInfo.AUTHOR);
 
@@ -263,6 +278,8 @@ public class MainActivity extends Activity {
         refreshPermissions();
         RecState.addListener(stateListener);
         syncRecordButton();
+        ui.removeCallbacks(ticker);
+        ui.post(ticker);
         if (RecState.running) {
             tvUpdateState.setText("正在录屏 " + RecState.elapsedText());
         }
@@ -272,6 +289,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         RecState.removeListener(stateListener);
+        ui.removeCallbacks(ticker);
     }
 
     private void syncRecordButton() {

@@ -39,6 +39,8 @@
             android:name=".CaptureRequestActivity"
             android:excludeFromRecents="true"
             android:exported="false"
+            android:taskAffinity="com.etc.lightrec.capture"
+            android:launchMode="singleInstance"
             android:theme="@style/TransparentTheme" />
 
         <service

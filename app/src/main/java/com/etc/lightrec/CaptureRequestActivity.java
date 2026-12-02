@@ -25,8 +25,6 @@ public class CaptureRequestActivity extends Activity {
         }
         if (!FloatingOverlay.canShow(this)) {
             Toast.makeText(this, "请先在「轻录」里授予悬浮窗权限", Toast.LENGTH_LONG).show();
-            startActivity(new Intent(this, MainActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             finish();
             return;
         }
@@ -39,6 +37,7 @@ public class CaptureRequestActivity extends Activity {
         try {
             startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION);
         } catch (Throwable t) {
+            Toast.makeText(this, "无法申请录屏权限：" + t.getMessage(), Toast.LENGTH_LONG).show();
             finish();
         }
     }

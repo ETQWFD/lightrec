@@ -225,20 +225,23 @@ public class RecordService extends Service {
         engine = null;
         new Thread(() -> {
             boolean ok = false;
+            int peak = 0;
             try {
                 if (e != null) {
                     e.stop();
                     ok = e.hasData();
+                    peak = e.maxAudioPeak();
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "stop failed", t);
             }
             final boolean saved = ok;
-            main.post(() -> finish(saved));
+            final int maxPeak = peak;
+            main.post(() -> finish(saved, maxPeak));
         }, "lr-stop").start();
     }
 
-    private void finish(boolean saved) {
+    private void finish(boolean saved, int maxPeak) {
         long durationMs = RecState.elapsedMs();
         RecState.onStop();
         RecState.removeListener(stateListener);
@@ -250,6 +253,9 @@ public class RecordService extends Service {
         if (saved) {
             RecState.lastSavedPath = path;
             toast("已保存到相册" + (durationMs > 0 ? "（" + (durationMs / 1000) + " 秒）" : ""));
+            if (maxPeak < 300) {
+                main.postDelayed(() -> toast("这段完全没录到声音：请确认手机没静音，或该机型限制了内部声音录制"), 1800);
+            }
         } else if (lastError == null) {
             toast("录制时间太短，已丢弃");
         }
@@ -376,8 +382,9 @@ public class RecordService extends Service {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
+        String level = RecState.running ? " · 音量 " + levelBar(RecState.audioPeak) : "";
         builder.setContentTitle(title)
-                .setContentText(AppInfo.APP_NAME + " · " + AppInfo.AUTHOR)
+                .setContentText((RecState.micOn ? "内部声音+麦克风" : "仅内部声音") + level)
                 .setSmallIcon(R.drawable.ic_tile)
                 .setContentIntent(content)
                 .setOngoing(true)
@@ -405,6 +412,13 @@ public class RecordService extends Service {
                     getString(R.string.action_stop), serviceIntent(ACTION_STOP, 24)).build());
         }
         return builder.build();
+    }
+
+    private static String levelBar(int peak) {
+        int bars = Math.max(0, Math.min(5, peak / 12));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 5; i++) sb.append(i < bars ? "▮" : "▯");
+        return sb.toString();
     }
 
     private PendingIntent serviceIntent(String action, int req) {
