@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/overlay_root"
+    android:layout_width="wrap_content"
+    android:layout_height="46dp"
+    android:background="@drawable/bg_overlay"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingEnd="6dp">
+
+    <ImageView
+        android:id="@+id/iv_dot"
+        android:layout_width="12dp"
+        android:layout_height="12dp"
+        android:src="@drawable/ic_dot" />
+
+    <TextView
+        android:id="@+id/tv_time"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:layout_marginEnd="4dp"
+        android:fontFamily="monospace"
+        android:minWidth="46dp"
+        android:text="00:00"
+        android:textColor="#FFFFFF"
+        android:textSize="13sp" />
+
+    <ImageView
+        android:id="@+id/btn_mic"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="麦克风"
+        android:padding="8dp"
+        android:src="@drawable/ic_mic_on" />
+
+    <ImageView
+        android:id="@+id/btn_pause"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="暂停"
+        android:padding="8dp"
+        android:src="@drawable/ic_pause" />
+
+    <ImageView
+        android:id="@+id/btn_stop"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:contentDescription="停止"
+        android:padding="8dp"
+        android:src="@drawable/ic_stop" />
+</LinearLayout>

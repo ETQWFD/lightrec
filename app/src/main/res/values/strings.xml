@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">轻录</string>
+    <string name="tile_label">轻录屏</string>
+    <string name="channel_record">录屏状态</string>
+    <string name="channel_update">版本更新</string>
+    <string name="notif_recording">正在录屏</string>
+    <string name="notif_paused">已暂停</string>
+    <string name="action_pause">暂停</string>
+    <string name="action_resume">继续</string>
+    <string name="action_stop">停止</string>
+    <string name="action_mic_on">开麦克风</string>
+    <string name="action_mic_off">关麦克风</string>
+</resources>

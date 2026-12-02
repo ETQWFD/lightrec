@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="res_entries">
+        <item>原始画质（不缩放）</item>
+        <item>1080P（推荐）</item>
+        <item>720P（省空间）</item>
+        <item>480P（极小体积）</item>
+    </string-array>
+    <integer-array name="res_values">
+        <item>0</item>
+        <item>1080</item>
+        <item>720</item>
+        <item>480</item>
+    </integer-array>
+
+    <string-array name="fps_entries">
+        <item>30 帧</item>
+        <item>60 帧（更顺滑）</item>
+        <item>24 帧</item>
+    </string-array>
+    <integer-array name="fps_values">
+        <item>30</item>
+        <item>60</item>
+        <item>24</item>
+    </integer-array>
+
+    <string-array name="abitrate_entries">
+        <item>96 kbps</item>
+        <item>128 kbps（推荐）</item>
+        <item>192 kbps</item>
+    </string-array>
+    <integer-array name="abitrate_values">
+        <item>96000</item>
+        <item>128000</item>
+        <item>192000</item>
+    </integer-array>
+</resources>

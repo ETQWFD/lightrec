@@ -1,0 +1,62 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Read version
+        id: ver
+        run: |
+          V=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -1)
+          echo "name=$V" >> $GITHUB_OUTPUT
+          echo "version=$V" >> $GITHUB_ENV
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk "LightRec-${version}.apk"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightRec-${{ env.version }}
+          path: LightRec-${{ env.version }}.apk
+
+      - name: Publish release
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.version }}
+          name: 轻录 v${{ env.version }}
+          body: |
+            轻录 LightRec v${{ env.version }}
+            - 极轻量录屏：硬件 H.264 编码，不吃内存、不掉帧
+            - 内部声音 + 麦克风混音，音画同步
+            - 悬浮窗控制 / 下拉快捷开关 / 空闲时自动更新
+          files: LightRec-${{ env.version }}.apk
+          make_latest: true

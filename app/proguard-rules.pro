@@ -1,0 +1,3 @@
+-keep class com.etc.lightrec.** { *; }
+-keepattributes SourceFile,LineNumberTable
+-dontwarn android.media.**
