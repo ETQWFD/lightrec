@@ -14,7 +14,7 @@ import android.os.SystemClock;
  */
 final class WarmProjection {
 
-    private static final long TTL_MS = 30 * 60 * 1000L;
+    private static final long TTL_MS = 12 * 60 * 60 * 1000L;
 
     private static MediaProjection projection;
     private static long savedAt;

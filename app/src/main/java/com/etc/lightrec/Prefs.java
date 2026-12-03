@@ -17,6 +17,8 @@ public final class Prefs {
     public static final String KEY_OVERLAY_X = "overlay_x";
     public static final String KEY_OVERLAY_Y = "overlay_y";
     public static final String KEY_LAST_UPDATE_CHECK = "last_update_check";
+    public static final String KEY_CODEC = "codec";           // 0=自动(H.265优先) 1=H.264
+    public static final String KEY_STANDBY = "standby";       // 常驻待命，保持授权不丢
 
     private Prefs() {
     }
@@ -54,6 +56,15 @@ public final class Prefs {
 
     public static int audioBitrate(Context c) {
         return sp(c).getInt(KEY_ABITRATE, 96_000);
+    }
+
+    public static int codec(Context c) {
+        return sp(c).getInt(KEY_CODEC, 0);
+    }
+
+    /** 常驻待命：默认开启，保证下拉开关永远零弹窗。 */
+    public static boolean standby(Context c) {
+        return sp(c).getBoolean(KEY_STANDBY, true);
     }
 
     public static boolean micDefault(Context c) {

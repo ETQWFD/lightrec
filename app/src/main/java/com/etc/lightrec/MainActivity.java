@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private Spinner spRes;
     private Spinner spFps;
     private Spinner spAbit;
+    private Spinner spCodec;
     private Switch swMic;
     private Switch swAuto;
     private TextView tvUpdateState;
@@ -81,6 +82,7 @@ public class MainActivity extends Activity {
         spRes = findViewById(R.id.sp_res);
         spFps = findViewById(R.id.sp_fps);
         spAbit = findViewById(R.id.sp_abit);
+        spCodec = findViewById(R.id.sp_codec);
         swMic = findViewById(R.id.sw_mic);
         swAuto = findViewById(R.id.sw_auto);
         tvUpdateState = findViewById(R.id.tv_update_state);
@@ -97,6 +99,7 @@ public class MainActivity extends Activity {
         bindSpinner(spFps, R.array.fps_entries, new int[]{30, 60, 24}, Prefs.fps(this));
         bindSpinner(spAbit, R.array.abitrate_entries, new int[]{96000, 128000, 192000},
                 Prefs.audioBitrate(this));
+        bindSpinner(spCodec, R.array.codec_entries, new int[]{0, 1}, Prefs.codec(this));
 
         int mbps = Prefs.videoBitrate(this) / 1_000_000;
         sbBitrate.setProgress(Math.max(0, Math.min(10, mbps)));
@@ -122,6 +125,35 @@ public class MainActivity extends Activity {
         swMic.setOnCheckedChangeListener((b, checked) -> {
             if (!binding) Prefs.setBoolean(MainActivity.this, Prefs.KEY_MIC, checked);
         });
+
+        Switch swStandby = findViewById(R.id.sw_standby);
+        if (swStandby != null) {
+            swStandby.setChecked(Prefs.standby(this));
+            swStandby.setOnCheckedChangeListener((b, checked) -> {
+                if (binding) return;
+                Prefs.setBoolean(MainActivity.this, Prefs.KEY_STANDBY, checked);
+                if (!checked) {
+                    startService(new Intent(MainActivity.this, RecordService.class)
+                            .setAction(RecordService.ACTION_EXIT_STANDBY));
+                }
+            });
+        }
+        TextView btnBattery = findViewById(R.id.btn_battery);
+        if (btnBattery != null) {
+            btnBattery.setOnClickListener(v -> {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                    toast("该机型无需设置");
+                    return;
+                }
+                try {
+                    safeStart(new Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (Throwable t) {
+                    toast("请手动在系统设置里允许后台运行");
+                }
+            });
+        }
 
         swAuto.setChecked(Prefs.autoUpdate(this));
         swAuto.setOnCheckedChangeListener((b, checked) -> {
@@ -215,7 +247,8 @@ public class MainActivity extends Activity {
         }
         spinner.setSelection(index);
         final String key = entriesRes == R.array.res_entries ? Prefs.KEY_RES
-                : entriesRes == R.array.fps_entries ? Prefs.KEY_FPS : Prefs.KEY_ABITRATE;
+                : entriesRes == R.array.fps_entries ? Prefs.KEY_FPS
+                : entriesRes == R.array.codec_entries ? Prefs.KEY_CODEC : Prefs.KEY_ABITRATE;
         spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {

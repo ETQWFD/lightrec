@@ -43,6 +43,7 @@ public class RecorderEngine {
 
     private static final String TAG = "LightRec";
     private static final String MIME_VIDEO = MediaFormat.MIMETYPE_VIDEO_AVC;
+    private static final String MIME_HEVC = "video/hevc";
     private static final String MIME_AUDIO = MediaFormat.MIMETYPE_AUDIO_AAC;
 
     private static final int SAMPLE_RATE = 48000;
@@ -92,6 +93,7 @@ public class RecorderEngine {
     private RingBuffer micBuffer;
     private RingBuffer playbackBuffer;
 
+    private String activeMime = MIME_VIDEO;
     private long framesQueued;
     private long lastVideoPts = -1;
     private long accumPts = 0;
@@ -177,47 +179,60 @@ public class RecorderEngine {
                 {align(w / 2), align(h / 2), 30},
                 {align(w / 2), align(h / 2), 24}
         };
+        // 自动档优先 H.265：同画质体积约小 35%，且码率低所以编码压力更小
+        String[] mimes = Prefs.codec(appCtx) == 1
+                ? new String[]{MIME_VIDEO}
+                : new String[]{MIME_HEVC, MIME_VIDEO};
         Throwable last = null;
-        for (int[] c : candidates) {
-            try {
-                prepareVideo(c[0], c[1], c[2]);
-                cfg.width = c[0];
-                cfg.height = c[1];
-                cfg.fps = c[2];
-                return;
-            } catch (Throwable t) {
-                last = t;
-                Log.w(TAG, "encoder " + c[0] + "x" + c[1] + "@" + c[2] + " failed", t);
-                releaseQuietly(videoCodec);
-                videoCodec = null;
-                if (inputSurface != null) {
-                    try {
-                        inputSurface.release();
-                    } catch (Throwable ignored) {
+        for (String mime : mimes) {
+            for (int[] c : candidates) {
+                try {
+                    prepareVideo(mime, c[0], c[1], c[2]);
+                    activeMime = mime;
+                    cfg.width = c[0];
+                    cfg.height = c[1];
+                    cfg.fps = c[2];
+                    Log.i(TAG, "video " + mime + " " + c[0] + "x" + c[1] + "@" + c[2]);
+                    return;
+                } catch (Throwable t) {
+                    last = t;
+                    Log.w(TAG, mime + " " + c[0] + "x" + c[1] + "@" + c[2] + " failed", t);
+                    releaseQuietly(videoCodec);
+                    videoCodec = null;
+                    if (inputSurface != null) {
+                        try {
+                            inputSurface.release();
+                        } catch (Throwable ignored) {
+                        }
+                        inputSurface = null;
                     }
-                    inputSurface = null;
                 }
             }
         }
         throw new IllegalStateException("无法初始化视频编码器", last);
     }
 
-    private void prepareVideo(int width, int height, int fps) throws Exception {
-        MediaFormat f = MediaFormat.createVideoFormat(MIME_VIDEO, width, height);
+    private void prepareVideo(String mime, int width, int height, int fps) throws Exception {
+        MediaFormat f = MediaFormat.createVideoFormat(mime, width, height);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        f.setInteger(MediaFormat.KEY_BIT_RATE, cfg.videoBitrate);
+        int bitrate = cfg.videoBitrate;
+        if (MIME_HEVC.equals(mime)) {
+            // H.265 同画质只需约 62% 码率
+            bitrate = Math.max(800_000, (int) (cfg.videoBitrate * 0.62f));
+        }
+        f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
         f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         f.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
 
-        videoCodec = createVideoEncoder();
+        videoCodec = createVideoEncoder(mime, !MIME_VIDEO.equals(mime));
         videoCodec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
         inputSurface = videoCodec.createInputSurface();
         videoCodec.start();
     }
 
     /** 优先选硬件编码器；低端机若落到软编会严重掉帧。 */
-    private MediaCodec createVideoEncoder() throws java.io.IOException {
+    private MediaCodec createVideoEncoder(String mime, boolean requireHardware) throws java.io.IOException {
         String chosen = null;
         try {
             MediaCodecList list = new MediaCodecList(MediaCodecList.REGULAR_CODECS);
@@ -232,7 +247,7 @@ public class RecorderEngine {
                 }
                 if (!hw) continue;
                 for (String type : info.getSupportedTypes()) {
-                    if (type.equalsIgnoreCase(MIME_VIDEO)) {
+                    if (type.equalsIgnoreCase(mime)) {
                         chosen = info.getName();
                         break;
                     }
@@ -248,7 +263,11 @@ public class RecorderEngine {
             }
         } catch (Throwable ignored) {
         }
-        return MediaCodec.createEncoderByType(MIME_VIDEO);
+        if (requireHardware) {
+            // 没有硬件 H.265 就绝不退到软编，否则录起来会卡成幻灯片
+            throw new java.io.IOException("no hardware encoder for " + mime);
+        }
+        return MediaCodec.createEncoderByType(mime);
     }
 
     private static int align(int v) {

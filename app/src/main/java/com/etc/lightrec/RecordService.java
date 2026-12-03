@@ -36,6 +36,8 @@ public class RecordService extends Service {
     public static final String ACTION_PAUSE = "com.etc.lightrec.action.PAUSE";
     public static final String ACTION_RESUME = "com.etc.lightrec.action.RESUME";
     public static final String ACTION_TOGGLE_MIC = "com.etc.lightrec.action.TOGGLE_MIC";
+    public static final String ACTION_STANDBY = "com.etc.lightrec.action.STANDBY";
+    public static final String ACTION_EXIT_STANDBY = "com.etc.lightrec.action.EXIT_STANDBY";
     public static final String EXTRA_RESULT_CODE = "result_code";
     public static final String EXTRA_RESULT_DATA = "result_data";
     public static final String EXTRA_MIC = "mic";
@@ -43,6 +45,7 @@ public class RecordService extends Service {
 
     private static final int NOTIF_ID = 1001;
     private static final String CHANNEL_ID = "record";
+    private static final String CHANNEL_STANDBY = "standby";
 
     private static RecordService instance;
 
@@ -55,6 +58,7 @@ public class RecordService extends Service {
     private ParcelFileDescriptor outputPfd;
     private boolean stopping;
     private boolean foreground;
+    private boolean standby;
     private String lastError;
 
     private final RecState.Listener stateListener = this::updateNotification;
@@ -87,6 +91,7 @@ public class RecordService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? null : intent.getAction();
         if (ACTION_START.equals(action)) {
+            standby = false;
             startForegroundSafely(false);
             int code = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
             Intent data = intent.getParcelableExtra(EXTRA_RESULT_DATA);
@@ -111,8 +116,22 @@ public class RecordService extends Service {
             toggleMic(!RecState.micOn);
             return START_NOT_STICKY;
         }
-        // 服务被系统重建
+        if (ACTION_STANDBY.equals(action)) {
+            enterStandby();
+            return START_STICKY;
+        }
+        if (ACTION_EXIT_STANDBY.equals(action)) {
+            standby = false;
+            WarmProjection.clear();
+            stopSelfSafely();
+            return START_NOT_STICKY;
+        }
+        // 服务被系统重建：如果还留着录屏授权，回到待命而不是直接退出
         if (!RecState.running) {
+            if (Prefs.standby(this) && WarmProjection.has()) {
+                enterStandby();
+                return START_STICKY;
+            }
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -202,6 +221,7 @@ public class RecordService extends Service {
             return;
         }
 
+        standby = false;
         RecState.onStart(cfg.micEnabled);
         RecState.addListener(stateListener);
         overlay = new FloatingOverlay(this);
@@ -212,6 +232,25 @@ public class RecordService extends Service {
         startForegroundSafely(true);
         Log.i(TAG, "recording started " + cfg.width + "x" + cfg.height + " @" + cfg.fps
                 + " " + cfg.videoBitrate + "bps mic=" + cfg.micEnabled);
+    }
+
+    /** 待命：保持住录屏授权，下拉开关随时零弹窗开录。 */
+    private void enterStandby() {
+        if (RecState.running || engine != null) return;
+        if (!Prefs.standby(this) || !WarmProjection.has()) {
+            stopSelfSafely();
+            return;
+        }
+        if (standby) return;
+        standby = true;
+        startForegroundSafely(true);
+        updateNotification();
+        try {
+            // 再发一次 STICKY 启动：进程被系统回收后会自动回到待命，授权不丢
+            startService(new Intent(this, RecordService.class).setAction(ACTION_STANDBY));
+        } catch (Throwable ignored) {
+        }
+        Log.i(TAG, "standby");
     }
 
     public void pauseRecording() {
@@ -282,7 +321,11 @@ public class RecordService extends Service {
         } else if (lastError == null) {
             toast("录制时间太短，已丢弃");
         }
-        stopSelfSafely();
+        if (Prefs.standby(this) && WarmProjection.has()) {
+            enterStandby();
+        } else {
+            stopSelfSafely();
+        }
     }
 
     // ------------------------------------------------------------ 文件
@@ -362,6 +405,12 @@ public class RecordService extends Service {
             channel.setShowBadge(false);
             channel.setSound(null, null);
             nm.createNotificationChannel(channel);
+            NotificationChannel standbyChannel = new NotificationChannel(CHANNEL_STANDBY,
+                    "待命状态", NotificationManager.IMPORTANCE_MIN);
+            standbyChannel.setShowBadge(false);
+            standbyChannel.setSound(null, null);
+            standbyChannel.setLockscreenVisibility(Notification.VISIBILITY_SECRET);
+            nm.createNotificationChannel(standbyChannel);
         }
     }
 
@@ -392,6 +441,26 @@ public class RecordService extends Service {
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent content = PendingIntent.getActivity(this, 10, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        if (standby && !RecState.running) {
+            Notification.Builder sb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? new Notification.Builder(this, CHANNEL_STANDBY)
+                    : new Notification.Builder(this);
+            sb.setContentTitle("轻录 · 待命中")
+                    .setContentText("点下拉开关即可开录，不用再授权")
+                    .setSmallIcon(R.drawable.ic_tile)
+                    .setContentIntent(content)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setShowWhen(false)
+                    .setPriority(Notification.PRIORITY_MIN);
+            Intent exit = new Intent(this, RecordService.class).setAction(ACTION_EXIT_STANDBY);
+            sb.addAction(new Notification.Action.Builder(
+                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_stop),
+                    "退出待命", PendingIntent.getService(this, 25, exit,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE)).build());
+            return sb.build();
+        }
 
         String title;
         if (!RecState.running) {
@@ -531,6 +600,7 @@ public class RecordService extends Service {
         if (RecState.running) {
             RecState.onStop();
         }
+        standby = false;
         instance = null;
         super.onDestroy();
     }

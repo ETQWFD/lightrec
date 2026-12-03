@@ -29,6 +29,15 @@
         <item>128 kbps（推荐）</item>
         <item>192 kbps</item>
     </string-array>
+    <string-array name="codec_entries">
+        <item>自动（优先 H.265，同画质更小）</item>
+        <item>H.264（兼容性最好）</item>
+    </string-array>
+    <integer-array name="codec_values">
+        <item>0</item>
+        <item>1</item>
+    </integer-array>
+
     <integer-array name="abitrate_values">
         <item>96000</item>
         <item>128000</item>

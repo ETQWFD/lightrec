@@ -322,9 +322,33 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="2 Mbps —— 20 Mbps（越大越清晰，体积也越大）"
+                android:text="0 = 自动；1~10 Mbps 手动指定（越大越清晰，体积也越大）"
                 android:textColor="#6E737C"
                 android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="编码格式"
+                    android:textColor="#ECEDEF"
+                    android:textSize="14sp" />
+
+                <Spinner
+                    android:id="@+id/sp_codec"
+                    android:layout_width="168dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/bg_btn_ghost"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="6dp" />
+            </LinearLayout>
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -458,13 +482,46 @@
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:lineSpacingExtra="3dp"
+                    android:text="常驻待命\n关掉也能用，但每次点开关都会弹一次系统授权"
+                    android:textColor="#ECEDEF"
+                    android:textSize="14sp" />
+
+                <Switch
+                    android:id="@+id/sw_standby"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btn_battery"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_btn_ghost"
+                android:gravity="center"
+                android:text="关闭电池优化（防止后台被系统杀掉）"
+                android:textColor="#ECEDEF"
+                android:textSize="14sp" />
+
             <TextView
                 android:id="@+id/tv_warm_state"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:lineSpacingExtra="3dp"
-                android:text="停止录制后会把授权留在本机 30 分钟，这段时间再点下拉开关可以零弹窗直接开录。"
+                android:text="常驻待命期间录屏授权一直有效，点下拉开关零弹窗直接开录；关掉待命或点下面的按钮才会失效。"
                 android:textColor="#B9BDC4"
                 android:textSize="13sp" />
 

@@ -66,10 +66,10 @@ public final class RecConfig {
         c.dpi = Math.max(120, (int) (dpi * scale));
 
         // 码率：自动档按 像素数 x 帧率 估算（约 0.04 bit/像素/帧），
-        // 720x1600@30 ≈ 1.4Mbps，录制 1 分钟约 10MB；手动档直接用手动值。
+        // 720x1600@30 ≈ 2.6Mbps；若最终用 H.265 编码会自动降到 62%（同画质体积更小）。
         int vb = Prefs.videoBitrate(ctx);
         if (vb <= 0) {
-            vb = (int) (c.width * (long) c.height * c.fps * 0.04);
+            vb = (int) (c.width * (long) c.height * c.fps * 0.075);
             vb = Math.max(900_000, Math.min(8_000_000, vb));
         }
         c.videoBitrate = vb;
