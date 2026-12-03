@@ -51,6 +51,8 @@ public class QsTileService extends TileService {
             unlockAndRun(() -> startService(new Intent(this, RecordService.class)
                     .setAction(RecordService.ACTION_STOP)));
         } else {
+            // 有缓存授权时直接开录，完全不弹窗
+            if (RecordService.startWarmIfPossible(this)) return;
             Intent i = new Intent(this, CaptureRequestActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             try {

@@ -39,6 +39,7 @@ public class RecordService extends Service {
     public static final String EXTRA_RESULT_CODE = "result_code";
     public static final String EXTRA_RESULT_DATA = "result_data";
     public static final String EXTRA_MIC = "mic";
+    public static final String EXTRA_WARM = "warm";
 
     private static final int NOTIF_ID = 1001;
     private static final String CHANNEL_ID = "record";
@@ -90,7 +91,8 @@ public class RecordService extends Service {
             int code = intent.getIntExtra(EXTRA_RESULT_CODE, 0);
             Intent data = intent.getParcelableExtra(EXTRA_RESULT_DATA);
             boolean mic = intent.getBooleanExtra(EXTRA_MIC, Prefs.micDefault(this));
-            startRecording(code, data, mic);
+            boolean warm = intent.getBooleanExtra(EXTRA_WARM, false);
+            startRecording(code, data, mic, warm);
             return START_NOT_STICKY;
         }
         if (ACTION_STOP.equals(action)) {
@@ -118,12 +120,24 @@ public class RecordService extends Service {
 
     // ------------------------------------------------------------ 录制流程
 
-    private void startRecording(int resultCode, Intent data, boolean micWanted) {
+    private void startRecording(int resultCode, Intent data, boolean micWanted, boolean warm) {
         if (RecState.running || engine != null) return;
-        if (resultCode == 0 || data == null) {
-            toast("没有拿到录屏授权，请重新开始");
-            stopSelfSafely();
-            return;
+
+        MediaProjection projection = null;
+        if (warm) {
+            // 复用上次的授权：完全不弹系统授权框，点一下就开始录
+            projection = WarmProjection.take();
+            if (projection == null) {
+                requestConsent();
+                stopSelfSafely();
+                return;
+            }
+        } else {
+            if (resultCode == 0 || data == null) {
+                toast("没有拿到录屏授权，请重新开始");
+                stopSelfSafely();
+                return;
+            }
         }
 
         RecConfig cfg = RecConfig.fromPrefs(this);
@@ -139,20 +153,21 @@ public class RecordService extends Service {
             return;
         }
 
-        MediaProjectionManager mpm =
-                (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        MediaProjection projection;
-        try {
-            projection = mpm.getMediaProjection(resultCode, data);
-        } catch (Throwable t) {
-            Log.e(TAG, "getMediaProjection failed", t);
-            projection = null;
-        }
-        if (projection == null) {
-            toast("录屏授权失效，请重试");
-            closeOutput(true);
-            stopSelfSafely();
-            return;
+        if (!warm) {
+            MediaProjectionManager mpm =
+                    (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+            try {
+                projection = mpm.getMediaProjection(resultCode, data);
+            } catch (Throwable t) {
+                Log.e(TAG, "getMediaProjection failed", t);
+                projection = null;
+            }
+            if (projection == null) {
+                toast("录屏授权失效，请重试");
+                closeOutput(true);
+                stopSelfSafely();
+                return;
+            }
         }
 
         FileDescriptor fd = outputPfd.getFileDescriptor();
@@ -164,6 +179,7 @@ public class RecordService extends Service {
             });
         });
 
+        engine.setKeepProjection(true);
         try {
             engine.start(projection, fd);
         } catch (Throwable t) {
@@ -174,7 +190,14 @@ public class RecordService extends Service {
             }
             engine = null;
             closeOutput(true);
-            toast("启动录屏失败：" + t.getMessage());
+            if (warm) {
+                // 缓存授权失效（例如系统刚回收），退回弹一次授权
+                WarmProjection.clear();
+                toast("录屏授权已失效，请确认系统弹窗后重试");
+                requestConsent();
+            } else {
+                toast("启动录屏失败：" + t.getMessage());
+            }
             stopSelfSafely();
             return;
         }
@@ -382,9 +405,7 @@ public class RecordService extends Service {
         Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        String level = RecState.running ? " · 音量 " + levelBar(RecState.audioPeak) : "";
         builder.setContentTitle(title)
-                .setContentText((RecState.micOn ? "内部声音+麦克风" : "仅内部声音") + level)
                 .setSmallIcon(R.drawable.ic_tile)
                 .setContentIntent(content)
                 .setOngoing(true)
@@ -414,13 +435,6 @@ public class RecordService extends Service {
         return builder.build();
     }
 
-    private static String levelBar(int peak) {
-        int bars = Math.max(0, Math.min(5, peak / 12));
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 5; i++) sb.append(i < bars ? "▮" : "▯");
-        return sb.toString();
-    }
-
     private PendingIntent serviceIntent(String action, int req) {
         Intent i = new Intent(this, RecordService.class).setAction(action);
         return PendingIntent.getService(this, req, i,
@@ -437,6 +451,41 @@ public class RecordService extends Service {
     }
 
     // ------------------------------------------------------------ 杂项
+
+    /**
+     * 下拉快捷开关/主界面按钮的统一入口：有缓存授权就直接开录（无任何弹窗），
+     * 否则走一次性授权页。
+     *
+     * @return true 表示已经在无弹窗的情况下开始录制
+     */
+    public static boolean startWarmIfPossible(Context ctx) {
+        if (RecState.running || !WarmProjection.has()) return false;
+        if (!FloatingOverlay.canShow(ctx)) return false;
+        Intent i = new Intent(ctx, RecordService.class)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_WARM, true)
+                .putExtra(EXTRA_MIC, Prefs.micDefault(ctx));
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(i);
+            } else {
+                ctx.startService(i);
+            }
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "warm start failed", t);
+            return false;
+        }
+    }
+
+    private void requestConsent() {
+        try {
+            Intent i = new Intent(this, CaptureRequestActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable ignored) {
+        }
+    }
 
     private boolean hasMicPermission() {
         return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)

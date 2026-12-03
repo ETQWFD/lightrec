@@ -19,9 +19,9 @@ public final class RecConfig {
     public boolean captureAudio;
 
     public static RecConfig fromPrefs(Context ctx) {
+        Prefs.migrate(ctx);
         RecConfig c = new RecConfig();
         c.fps = Prefs.fps(ctx);
-        c.videoBitrate = Prefs.videoBitrate(ctx);
         c.audioBitrate = Prefs.audioBitrate(ctx);
         c.micEnabled = Prefs.micDefault(ctx);
         c.captureAudio = true;
@@ -64,6 +64,15 @@ public final class RecConfig {
         c.width = align16((int) (sw * scale));
         c.height = align16((int) (sh * scale));
         c.dpi = Math.max(120, (int) (dpi * scale));
+
+        // 码率：自动档按 像素数 x 帧率 估算（约 0.04 bit/像素/帧），
+        // 720x1600@30 ≈ 1.4Mbps，录制 1 分钟约 10MB；手动档直接用手动值。
+        int vb = Prefs.videoBitrate(ctx);
+        if (vb <= 0) {
+            vb = (int) (c.width * (long) c.height * c.fps * 0.04);
+            vb = Math.max(900_000, Math.min(8_000_000, vb));
+        }
+        c.videoBitrate = vb;
         return c;
     }
 

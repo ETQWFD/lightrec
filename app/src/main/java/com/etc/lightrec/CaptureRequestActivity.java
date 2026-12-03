@@ -23,6 +23,10 @@ public class CaptureRequestActivity extends Activity {
             finish();
             return;
         }
+        if (RecordService.startWarmIfPossible(this)) {
+            finish();
+            return;
+        }
         if (!FloatingOverlay.canShow(this)) {
             Toast.makeText(this, "请先在「轻录」里授予悬浮窗权限", Toast.LENGTH_LONG).show();
             finish();

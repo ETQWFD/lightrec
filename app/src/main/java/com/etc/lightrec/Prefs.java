@@ -21,24 +21,39 @@ public final class Prefs {
     private Prefs() {
     }
 
+    /** 1.0.2 一次性迁移：老版本可能存着 60 帧 / 超高码率，统一回到省电省空间的默认值。 */
+    @SuppressWarnings("ApplySharedPref")
+    public static void migrate(Context c) {
+        SharedPreferences p = sp(c);
+        if (p.getBoolean("migrated_102", false)) return;
+        p.edit()
+                .putInt(KEY_RES, 0)
+                .putInt(KEY_FPS, 30)
+                .putInt(KEY_VBITRATE, 0)
+                .putBoolean("migrated_102", true)
+                .commit();
+    }
+
     public static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
     public static int resShortSide(Context c) {
-        return sp(c).getInt(KEY_RES, 1080);
+        // 0 = 原始分辨率（不做任何放大，720P 屏幕就按 720P 录）
+        return sp(c).getInt(KEY_RES, 0);
     }
 
     public static int fps(Context c) {
         return sp(c).getInt(KEY_FPS, 30);
     }
 
+    /** 0 = 自动：按 分辨率 x 帧率 估算，避免小屏幕被塞进超高码率导致文件巨大。 */
     public static int videoBitrate(Context c) {
-        return sp(c).getInt(KEY_VBITRATE, 8_000_000);
+        return sp(c).getInt(KEY_VBITRATE, 0);
     }
 
     public static int audioBitrate(Context c) {
-        return sp(c).getInt(KEY_ABITRATE, 128_000);
+        return sp(c).getInt(KEY_ABITRATE, 96_000);
     }
 
     public static boolean micDefault(Context c) {

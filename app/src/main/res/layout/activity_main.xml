@@ -306,7 +306,7 @@
                     android:id="@+id/tv_bitrate"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="8 Mbps"
+                    android:text="自动（按分辨率与帧率）"
                     android:textColor="#FF6B61"
                     android:textSize="14sp" />
             </LinearLayout>
@@ -316,8 +316,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:max="18"
-                android:progress="6" />
+                android:max="10"
+                android:progress="0" />
 
             <TextView
                 android:layout_width="match_parent"
@@ -437,6 +437,45 @@
                 android:background="@drawable/bg_btn_ghost"
                 android:gravity="center"
                 android:text="立即检查更新"
+                android:textColor="#ECEDEF"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- 授权缓存 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="录屏授权"
+                android:textColor="#FFFFFF"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_warm_state"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:lineSpacingExtra="3dp"
+                android:text="停止录制后会把授权留在本机 30 分钟，这段时间再点下拉开关可以零弹窗直接开录。"
+                android:textColor="#B9BDC4"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/btn_release"
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="10dp"
+                android:background="@drawable/bg_btn_ghost"
+                android:gravity="center"
+                android:text="立即释放授权（去掉状态栏录屏图标）"
                 android:textColor="#ECEDEF"
                 android:textSize="14sp" />
         </LinearLayout>

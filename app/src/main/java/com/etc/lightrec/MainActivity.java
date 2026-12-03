@@ -99,14 +99,14 @@ public class MainActivity extends Activity {
                 Prefs.audioBitrate(this));
 
         int mbps = Prefs.videoBitrate(this) / 1_000_000;
-        sbBitrate.setProgress(Math.max(0, Math.min(18, mbps - 2)));
-        tvBitrate.setText(mbps + " Mbps");
+        sbBitrate.setProgress(Math.max(0, Math.min(10, mbps)));
+        tvBitrate.setText(mbps <= 0 ? "自动（按分辨率与帧率）" : mbps + " Mbps");
         sbBitrate.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                int v = progress + 2;
-                tvBitrate.setText(v + " Mbps");
-                if (!binding) Prefs.setInt(MainActivity.this, Prefs.KEY_VBITRATE, v * 1_000_000);
+                String text = progress == 0 ? "自动（按分辨率与帧率）" : progress + " Mbps";
+                tvBitrate.setText(text);
+                if (!binding) Prefs.setInt(MainActivity.this, Prefs.KEY_VBITRATE, progress * 1_000_000);
             }
 
             @Override
@@ -134,6 +134,19 @@ public class MainActivity extends Activity {
                 UpdateJobService.cancel(MainActivity.this);
             }
         });
+
+        TextView btnRelease = findViewById(R.id.btn_release);
+        if (btnRelease != null) {
+            btnRelease.setOnClickListener(v -> {
+                if (RecState.running) {
+                    toast("请先停止录制");
+                    return;
+                }
+                WarmProjection.clear();
+                toast("已释放录屏授权，状态栏图标会消失");
+                refreshPermissions();
+            });
+        }
 
         btnRecord.setOnClickListener(v -> {
             if (RecState.running) {
@@ -216,6 +229,8 @@ public class MainActivity extends Activity {
     }
 
     private void requestStart() {
+        // 有缓存授权：直接开录，不弹系统授权框
+        if (RecordService.startWarmIfPossible(this)) return;
         if (!FloatingOverlay.canShow(this)) {
             toast("请先授予悬浮窗权限");
             safeStart(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,

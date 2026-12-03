@@ -38,13 +38,12 @@ public class FloatingOverlay implements RecState.Listener {
         public void run() {
             if (root == null) return;
             timeView.setText(RecState.elapsedText());
-            View dot = root.findViewById(R.id.iv_dot);
-            if (dot != null) {
-                // 红点随音量轻微呼吸，一眼能看出到底有没有在收音
-                float a = 0.35f + Math.min(0.65f, RecState.audioPeak / 120f);
-                dot.setAlpha(RecState.paused ? 0.2f : a);
+            if (RecState.paused) {
+                View dot = root.findViewById(R.id.iv_dot);
+                if (dot != null) dot.setAlpha(0.3f);
             }
-            handler.postDelayed(this, 500);
+            // 1 秒刷新一次即可，悬浮窗每次重绘都会让系统多合成一帧，是卡顿来源之一
+            handler.postDelayed(this, 1000);
         }
     };
 

@@ -9,6 +9,9 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioPlaybackCaptureConfiguration;
 import android.media.AudioRecord;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.AutomaticGainControl;
+import android.media.audiofx.NoiseSuppressor;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -104,6 +107,14 @@ public class RecorderEngine {
     private volatile boolean audioEos;
     private volatile boolean wroteSample;
     private volatile int maxPeak;
+    /** 麦克风软件自动增益（0.5x~8x），把很小的外放声音救回来。 */
+    private float micGain = 1f;
+    /** 停止时是否保留 MediaProjection（下次免授权直接开录）。 */
+    private boolean keepProjection;
+    private MediaProjection.Callback projectionCb;
+    private NoiseSuppressor nsRef;
+    private AcousticEchoCanceler aecRef;
+    private AutomaticGainControl agcRef;
 
     public RecorderEngine(Context ctx, RecConfig cfg, Callback cb) {
         this.appCtx = ctx.getApplicationContext();
@@ -125,7 +136,7 @@ public class RecorderEngine {
         prepareVideo();
         audioReady = prepareAudio();
 
-        projection.registerCallback(new MediaProjection.Callback() {
+        projectionCb = new MediaProjection.Callback() {
             @Override
             public void onStop() {
                 Log.w(TAG, "MediaProjection stopped by system");
@@ -133,7 +144,8 @@ public class RecorderEngine {
                     callback.onError("录屏被系统中断");
                 }
             }
-        }, new Handler(Looper.getMainLooper()));
+        };
+        projection.registerCallback(projectionCb, new Handler(Looper.getMainLooper()));
 
         int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR;
         display = projection.createVirtualDisplay("LightRec", cfg.width, cfg.height, cfg.dpi,
@@ -329,9 +341,20 @@ public class RecorderEngine {
     @SuppressLint("MissingPermission")
     private void startMicIfNeeded() {
         if (!micEnabled || micRecord != null) return;
-        AudioRecord r = buildMic(MediaRecorder.AudioSource.MIC);
-        if (r == null) {
-            r = buildMic(MediaRecorder.AudioSource.VOICE_RECOGNITION);
+        // UNPROCESSED：完全不做降噪/AGC，最适合把外放的游戏声音录进来；
+        // 不支持时退回 MIC，最后才是 VOICE_RECOGNITION。
+        AudioRecord r = null;
+        int[] sources = {
+                MediaRecorder.AudioSource.MIC,
+                MediaRecorder.AudioSource.UNPROCESSED,
+                MediaRecorder.AudioSource.VOICE_RECOGNITION
+        };
+        for (int src : sources) {
+            r = buildMic(src);
+            if (r != null) {
+                Log.i(TAG, "mic source " + src);
+                break;
+            }
         }
         if (r == null) {
             Log.w(TAG, "mic unavailable");
@@ -339,7 +362,9 @@ public class RecorderEngine {
             return;
         }
         try {
+            disableMicEffects(r);
             micRecord = r;
+            micGain = 1f;
             if (micBuffer == null) micBuffer = new RingBuffer(SAMPLE_RATE * 2);
             r.startRecording();
             final AudioRecord rec = r;
@@ -353,6 +378,41 @@ public class RecorderEngine {
                 r.release();
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    /** 主动关掉系统自带的降噪/回音消除/自动增益：它们会把外放的音乐当成噪声压掉。 */
+    private void disableMicEffects(AudioRecord r) {
+        int session = r.getAudioSessionId();
+        try {
+            if (NoiseSuppressor.isAvailable()) {
+                NoiseSuppressor ns = NoiseSuppressor.create(session);
+                if (ns != null) {
+                    ns.setEnabled(false);
+                    nsRef = ns;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (AcousticEchoCanceler.isAvailable()) {
+                AcousticEchoCanceler aec = AcousticEchoCanceler.create(session);
+                if (aec != null) {
+                    aec.setEnabled(false);
+                    aecRef = aec;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            if (AutomaticGainControl.isAvailable()) {
+                AutomaticGainControl agc = AutomaticGainControl.create(session);
+                if (agc != null) {
+                    agc.setEnabled(false);
+                    agcRef = agc;
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -562,13 +622,15 @@ public class RecorderEngine {
                 sleepQuietly(10);
                 continue;
             }
-            long want = clockUs() * SAMPLE_RATE / 1_000_000L;
-            if (want > framesQueued + SAMPLE_RATE * 2L) {
+            long due = clockUs() * SAMPLE_RATE / 1_000_000L;
+            if (due > framesQueued + SAMPLE_RATE * 2L) {
                 // 息屏/卡顿导致严重落后时直接跳帧，避免瞬间生成大量静音
-                framesQueued = want;
+                framesQueued = due;
             }
-            if (framesQueued + AAC_FRAME > want) {
-                sleepQuietly(4);
+            if (framesQueued + AAC_FRAME > due) {
+                // 睡到下一帧该出的时候再醒，避免 4ms 空转把 CPU 抢走
+                long waitUs = (framesQueued + AAC_FRAME - due) * 1_000_000L / SAMPLE_RATE;
+                sleepQuietly(Math.max(4, Math.min(20, waitUs / 1000)));
                 continue;
             }
             Arrays.fill(mixed, (short) 0);
@@ -581,12 +643,29 @@ public class RecorderEngine {
             }
             if (micEnabled && micBuffer != null) {
                 int mono = micBuffer.read(micTmp, micTmp.length);
-                for (int i = 0; i < mono; i++) {
-                    int v = mixed[i * 2] + micTmp[i];
-                    if (v > 32767) v = 32767;
-                    if (v < -32768) v = -32768;
-                    mixed[i * 2] = (short) v;
-                    mixed[i * 2 + 1] = (short) v;
+                if (mono > 0) {
+                    int blockPeak = 0;
+                    for (int i = 0; i < mono; i++) {
+                        int a = micTmp[i];
+                        if (a < 0) a = -a;
+                        if (a > blockPeak) blockPeak = a;
+                    }
+                    // 软件自动增益：目标峰值约 -6dBFS，最大 8 倍（+18dB），
+                    // 手机外放的游戏声音本来很小，不放大就等于没录到。
+                    if (blockPeak > 24) {
+                        float want = Math.min(8f, Math.max(1f, 16000f / blockPeak));
+                        micGain = micGain * 0.92f + want * 0.08f;
+                    }
+                    for (int i = 0; i < mono; i++) {
+                        int m = (int) (micTmp[i] * micGain);
+                        if (m > 32767) m = 32767;
+                        if (m < -32768) m = -32768;
+                        int v = mixed[i * 2] + m;
+                        if (v > 32767) v = 32767;
+                        if (v < -32768) v = -32768;
+                        mixed[i * 2] = (short) v;
+                        mixed[i * 2 + 1] = (short) v;
+                    }
                 }
             }
             int peak = 0;
@@ -698,6 +777,11 @@ public class RecorderEngine {
         return micEnabled;
     }
 
+    /** 停止时保留录屏授权，下次免确认直接开录。 */
+    public void setKeepProjection(boolean keep) {
+        keepProjection = keep;
+    }
+
     private void stopMic() {
         AudioRecord r = micRecord;
         micRecord = null;
@@ -720,6 +804,22 @@ public class RecorderEngine {
             }
         }
         if (micBuffer != null) micBuffer.clear();
+        releaseEffect(nsRef);
+        nsRef = null;
+        releaseEffect(aecRef);
+        aecRef = null;
+        releaseEffect(agcRef);
+        agcRef = null;
+    }
+
+    private static void releaseEffect(Object effect) {
+        if (effect == null) return;
+        try {
+            if (effect instanceof NoiseSuppressor) ((NoiseSuppressor) effect).release();
+            else if (effect instanceof AcousticEchoCanceler) ((AcousticEchoCanceler) effect).release();
+            else if (effect instanceof AutomaticGainControl) ((AutomaticGainControl) effect).release();
+        } catch (Throwable ignored) {
+        }
     }
 
     private long clockUs() {
@@ -833,9 +933,21 @@ public class RecorderEngine {
             inputSurface = null;
         }
         if (projection != null) {
-            try {
-                projection.stop();
-            } catch (Throwable ignored) {
+            if (projectionCb != null) {
+                try {
+                    projection.unregisterCallback(projectionCb);
+                } catch (Throwable ignored) {
+                }
+                projectionCb = null;
+            }
+            if (keepProjection) {
+                // 把授权留在进程里，下次点快捷开关直接开录，不再弹系统授权框
+                WarmProjection.put(projection);
+            } else {
+                try {
+                    projection.stop();
+                } catch (Throwable ignored) {
+                }
             }
             projection = null;
         }
